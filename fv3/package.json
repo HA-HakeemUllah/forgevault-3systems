@@ -1,0 +1,28 @@
+{
+  "name": "forgevault",
+  "version": "3.0.0",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "dev": "node scripts/run.mjs all dev",
+    "dev:shop": "node scripts/run.mjs shop dev",
+    "dev:seller": "node scripts/run.mjs seller dev",
+    "dev:admin": "node scripts/run.mjs admin dev",
+    "build": "node scripts/run.mjs all build",
+    "start": "node scripts/run.mjs all start",
+    "postinstall": "prisma generate --schema packages/core/prisma/schema.prisma",
+    "db:push": "prisma db push --schema packages/core/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema packages/core/prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema packages/core/prisma/schema.prisma",
+    "db:seed": "node --env-file=.env packages/core/prisma/seed.js",
+    "db:seed-demo": "node --env-file=.env packages/core/prisma/seed-demo.js"
+  },
+  "dependencies": { "@prisma/client": "^5.22.0" },
+  "devDependencies": {
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "prisma": "^5.22.0",
+    "tailwindcss": "^3.4.14"
+  }
+}

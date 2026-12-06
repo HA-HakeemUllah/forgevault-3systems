@@ -1,0 +1,298 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// One database shared by the Shop, Seller and Admin apps.
+// All money is stored as integer cents (never floats).
+
+enum Role {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum SellerStatus {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+  SUSPENDED
+}
+
+enum ProductStatus {
+  DRAFT
+  UNDER_REVIEW
+  PUBLISHED
+  REJECTED
+  SUSPENDED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum ItemStatus {
+  ACTIVE
+  REFUNDED
+}
+
+enum LedgerType {
+  SALE_CREDIT
+  REFUND_DEBIT
+  PAYOUT_DEBIT
+  PAYOUT_REVERSAL
+}
+
+enum PayoutStatus {
+  REQUESTED
+  PAID
+  REJECTED
+}
+
+enum AuthEventType {
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
+}
+
+enum EmailStatus {
+  SENT
+  FAILED
+  LOGGED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         Role      @default(BUYER)
+  disabled     Boolean   @default(false)
+  totpSecret   String?
+  totpEnabled  Boolean   @default(false)
+  totpLastStep Int?
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  seller      SellerProfile?
+  orders      Order[]
+  reviews     Review[]
+  resetTokens PasswordResetToken[]
+
+  @@index([role, createdAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model SellerProfile {
+  id             String       @id @default(cuid())
+  userId         String       @unique
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  studioName     String       @unique
+  portfolioUrl   String
+  specialty      String
+  country        String
+  pitch          String
+  status         SellerStatus @default(PENDING)
+  reviewNote     String?
+  commissionRate Float? // null = use the platform default (set in admin)
+  slug           String?      @unique // public store address: /creator/<slug>
+  tagline        String?
+  about          String?
+  approvedAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  products Product[]
+  ledger   LedgerEntry[]
+  payouts  Payout[]
+  items    OrderItem[]
+}
+
+model Category {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  slug     String    @unique
+  isActive Boolean   @default(true)
+  products Product[]
+}
+
+model Product {
+  id          String        @id @default(cuid())
+  sellerId    String
+  seller      SellerProfile @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  categoryId  String
+  category    Category      @relation(fields: [categoryId], references: [id])
+  title       String
+  slug        String        @unique
+  summary     String
+  description String
+  techSpecs   String
+  demoUrl     String?
+  priceCents  Int
+  status      ProductStatus @default(DRAFT)
+  reviewNote  String?
+  fileKey     String?
+  fileName    String?
+  fileSize    Int?
+  salesCount  Int           @default(0)
+  ratingAvg   Float         @default(0)
+  ratingCount Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  publishedAt DateTime?
+
+  items   OrderItem[]
+  reviews Review[]
+
+  @@index([status, createdAt])
+  @@index([categoryId])
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  receiptNo  String      @unique
+  buyerId    String
+  buyer      User        @relation(fields: [buyerId], references: [id])
+  totalCents Int
+  status     OrderStatus @default(PENDING)
+  paymentRef String?     @unique
+  paidAt     DateTime?
+  createdAt  DateTime    @default(now())
+
+  items OrderItem[]
+
+  @@index([buyerId, createdAt])
+}
+
+model OrderItem {
+  id               String        @id @default(cuid())
+  orderId          String
+  order            Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId        String
+  product          Product       @relation(fields: [productId], references: [id])
+  sellerId         String
+  seller           SellerProfile @relation(fields: [sellerId], references: [id])
+  priceCents       Int
+  commissionRate   Float         @default(0.15) // snapshot of the rate used for this sale
+  feeCents         Int
+  sellerShareCents Int
+  status           ItemStatus    @default(ACTIVE)
+  licenseKey       String        @unique
+  refundedAt       DateTime?
+  createdAt        DateTime      @default(now())
+
+  ledger LedgerEntry[]
+
+  @@index([sellerId, createdAt])
+}
+
+// Single source of truth for seller money.
+// available = SUM(amount) where availableAt <= now ; pending = SUM(amount) where availableAt > now
+model LedgerEntry {
+  id          String        @id @default(cuid())
+  sellerId    String
+  seller      SellerProfile @relation(fields: [sellerId], references: [id])
+  type        LedgerType
+  amountCents Int // signed: credits positive, debits negative
+  availableAt DateTime
+  orderItemId String?
+  orderItem   OrderItem?    @relation(fields: [orderItemId], references: [id])
+  payoutId    String?
+  payout      Payout?       @relation(fields: [payoutId], references: [id])
+  note        String?
+  createdAt   DateTime      @default(now())
+
+  @@index([sellerId, availableAt])
+}
+
+model Payout {
+  id            String        @id @default(cuid())
+  sellerId      String
+  seller        SellerProfile @relation(fields: [sellerId], references: [id])
+  amountCents   Int
+  method        String
+  accountDetail String
+  status        PayoutStatus  @default(REQUESTED)
+  adminNote     String?
+  reference     String?
+  requestedAt   DateTime      @default(now())
+  processedAt   DateTime?
+
+  ledger LedgerEntry[]
+
+  @@index([status, requestedAt])
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now())
+
+  @@unique([productId, userId])
+}
+
+// Every login / logout / failed login on any of the three sites.
+model AuthEvent {
+  id        String        @id @default(cuid())
+  userId    String?
+  email     String?
+  type      AuthEventType
+  app       String // SHOP | SELLER | ADMIN
+  ip        String?
+  userAgent String?
+  createdAt DateTime      @default(now())
+
+  @@index([createdAt])
+  @@index([app, type, createdAt])
+}
+
+model EmailLog {
+  id        String      @id @default(cuid())
+  to        String
+  subject   String
+  kind      String
+  status    EmailStatus
+  error     String?
+  createdAt DateTime    @default(now())
+
+  @@index([createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// Money the platform owner (admin) has taken out of the platform's own commission earnings.
+model PlatformWithdrawal {
+  id          String   @id @default(cuid())
+  amountCents Int
+  method      String
+  reference   String?
+  note        String?
+  adminId     String
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
